@@ -1,0 +1,29 @@
+# Register of Deeds field map: real bulk-export column -> logical field.  ***SKELETON.***
+#
+# The deeds ingest reads a LOCAL FILE DROP in deeds_raw/ (handoff §2b) — NOT a live call.
+# The bulk export is a paid §161-10 request through the Register of Deeds office; do not
+# scrape the meckrod.manatron.com portal to evade the fee or its ToS.
+#
+# Column names below are TODO until a sample export is in hand. Confirm real names then.
+# This is the ONLY source that supports frequent-mover detection (grantor/grantee chain).
+
+deeds:
+  source_dir: deeds_raw          # deeds_ingest.py reads every file here
+  file_format: TODO              # "csv" | "fixed_width" | "pipe_delimited" — set from sample
+  join_key: parcel_id            # joins to POLARIS PID WHERE PRESENT; older records fall back
+                                 # to a fuzzy book/page + grantor/grantee match (handoff §2, budget for it)
+
+  # real export column  ->  logical field       # (real name = TODO, pending sample)
+  fields:
+    TODO_GRANTOR_FIELD:   grantor          # seller — fingerprint appears here on a SALE
+    TODO_GRANTEE_FIELD:   grantee          # buyer  — fingerprint appears here on a PURCHASE
+    TODO_DOCTYPE_FIELD:   doc_type         # conveyance filter key (see config.deeds.conveyance_doc_types)
+    TODO_BOOK_FIELD:      book             # deed book — join/lineage key
+    TODO_PAGE_FIELD:      page             # deed page — join/lineage key
+    TODO_RECDATE_FIELD:   record_date      # recording date — orders the buy->sell sequence
+    TODO_CONSID_FIELD:    consideration    # sale amount if present (else null; hold-time still works)
+    TODO_PID_FIELD:       parcel_id        # parcel id if stamped on the deed (often absent pre-2000s)
+
+  # A parcel_id is not always present on older deeds. When absent, reconcile.py matches on
+  # (book, page) lineage + normalized grantor/grantee fingerprint. Expect fuzzy joins for
+  # pre-parcel-stamp records; reconciliation reports a confidence per matched chain.

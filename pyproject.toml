@@ -1,0 +1,99 @@
+[project]
+name = "mecklenburg-housing"
+version = "0.1.0"
+description = "Ingests Mecklenburg County (Charlotte, NC) parcel + deed data, resolves owner identity, and surfaces housing trends, multi-property owners, and frequent movers. Public-record analysis, mask-by-default."
+requires-python = ">=3.13"
+authors = [{ name = "Kirk" }]
+readme = "README.md"
+dependencies = [
+    # --- ingest / transform ---
+    "httpx>=0.27",          # POLARIS ArcGIS REST client (async-capable, sane timeouts)
+    "pandas>=2.2",          # tabular transforms, trend aggregation
+    "geopandas>=1.0",       # parcel geometry handling, GeoJSON/EPSG:4326 IO
+    "pyyaml>=6.0",          # field maps + config.yaml
+    "pydantic>=2.7",        # config + row schema validation
+    # --- storage ---
+    "sqlalchemy>=2.0",      # engine + core; PostGIS via geoalchemy2
+    "geoalchemy2>=0.15",    # PostGIS geometry column types for SQLAlchemy
+    "psycopg[binary]>=3.2", # Postgres driver (psycopg3)
+    # --- api ---
+    "fastapi>=0.115",       # backend serving PRECOMPUTED aggregates only
+    "uvicorn>=0.30",        # ASGI server
+    # --- ops ---
+    "structlog>=24.1",      # structured logging / ingest audit trail
+    "typer>=0.12",          # CLI entrypoints for the batch jobs
+    "python-dotenv>=1.0",   # DB creds etc. from env, never committed
+]
+
+[project.scripts]
+# Batch jobs. Entity resolution + analytics are batch, NEVER per-request (handoff §5).
+meck-housing = "mecklenburg_housing.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "mypy>=1.10",
+    "ruff>=0.5",
+    "pip-audit>=2.7",
+    "types-PyYAML>=6.0",
+    "pandas-stubs>=2.2",
+    "httpx>=0.27",          # also used as the FastAPI test client transport
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mecklenburg_housing"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+# Default run skips network tests; opt in with `pytest -m live`.
+addopts = "-ra --strict-markers -m 'not live'"
+markers = [
+    "integration: end-to-end pipeline test against a local Postgres/PostGIS",
+    "live: hits a live ArcGIS service (network, off by default in CI: run with -m live)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W",       # pycodestyle / pyflakes
+    "I",                 # isort
+    "B",                 # bugbear
+    "UP",                # pyupgrade
+    "SIM",               # simplify
+    "RUF",               # ruff-specific
+]
+ignore = [
+    "E501",              # line length handled by formatter
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B011"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_decorators = true
+mypy_path = "src"
+packages = ["mecklenburg_housing"]
+
+[[tool.mypy.overrides]]
+module = [
+    "geopandas.*",
+    "geoalchemy2.*",
+    "shapely.*",
+    "structlog.*",
+    "dotenv.*",
+]
+ignore_missing_imports = true

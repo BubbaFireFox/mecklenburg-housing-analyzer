@@ -1,0 +1,101 @@
+# CAMA / parcel-attribute field map.  ***RESOLVED — SCOUT COMPLETE (2026-07-15).***
+#
+# SOURCE (confirmed live, sampled 2026-07-15):
+#   Mecklenburg County ArcGIS Hub dataset "Tax Parcel Ownership"
+#     hub id: 4a08d66c6809483db0fdfcd3b4e9bfcf
+#   Feature service (public, NOT behind Cloudflare — unlike maps.mecklenburgcountync.gov):
+#     https://meckgis.mecklenburgcountync.gov/server/rest/services/TaxParcel_Camaownershipvalues/FeatureServer/0
+#     geometryType=esriGeometryPolygon, maxRecordCount=2000, objectIdField=objectid
+#   Full parcel count on 2026-07-15: 427,682 (matches the ~424k expected initial load).
+#   'SINGLE FAMILY RESIDENTIAL' alone: 276,582 parcels.
+#   PID join to POLARIS confirmed EXACT: both carry the same 8-char zero-padded parcel id
+#   (e.g. '03120630'). No transform needed on the join key.
+#
+# The POLARIS parcel layer (field_map.yaml) is geometry-only. This CAMA layer carries the
+# owner / mailing / situs / land-use / sale / value attributes. The ingest client
+# (ingest/cama_client.py) reads THIS file, not hardcoded field names.
+#
+# NOT PRESENT in this source (documented gap, not a TODO):
+#   - heated_sqft / building_sqft: this layer has NO square-footage field. Price/sqft trends
+#     are therefore DEGRADED — analytics.trends guards missing sqft and simply omits the
+#     price/sqft metric where sqft is null (handoff §4a divide-by-zero guard). Building sqft
+#     lives in the county's building/CAMA detail tables, not this ownership-values view; wiring
+#     that in is a v2 item. `amt_totalvalue` (assessed value) IS available and is used for the
+#     multi-home "total assessed value" output and as a value signal.
+#   - year_built: also absent from this view (same building-detail gap). Left unmapped.
+
+cama_attributes:
+  source_type: arcgis        # ArcGIS REST FeatureServer, paginated like POLARIS
+  service_url: https://meckgis.mecklenburgcountync.gov/server/rest/services/TaxParcel_Camaownershipvalues/FeatureServer/0/query
+  page_size: 2000            # = service maxRecordCount for this FeatureServer
+  join_key: parcel_id        # joins to field_map.yaml parcels_geometry.join_key (PID)
+
+  # real CAMA field  ->  logical field
+  fields:
+    pid:                   parcel_id            # 8-char zero-padded — matches POLARIS PID exactly
+    full_owner_name:       owner_name           # e.g. "MU JOSHUA" (surname-first, single string)
+    secownerlastname:      owner2_last          # secondary owner (co-owner); concatenated on ingest
+    secownerfirstname:     owner2_first
+    txt_mailaddr1:         owner_mail_street    # mailing address line 1 — identity fingerprint input
+    txt_mailaddr2:         owner_mail_street2   # mailing address line 2 (unit/suite) if present
+    txt_city:              owner_mail_city
+    txt_state:             owner_mail_state
+    txt_zipcode:           owner_mail_zip
+    situsaddress1:         situs_address        # physical property address
+    txt_propertyuse_desc:  land_use_code        # descriptive use string (see residential_codes)
+    dte_dateofsale:        sale_date            # epoch-millis Date field; parsed to date on ingest
+    amt_price:             sale_price           # last sale price (nullable — some rows carry null)
+    txt_deedbook:          deed_book            # secondary sale-event key -> deeds join (v2)
+    txt_deedpage:          deed_page
+    amt_totalvalue:        assessed_value       # total assessed value (used for multi-home output)
+    # heated_sqft / year_built intentionally UNMAPPED — not in this source (see header note).
+
+  # Residential land-use allowlist. Resolved from the live txt_propertyuse_desc domain
+  # (162 distinct values enumerated 2026-07-15). These are the values whose use is a place
+  # someone lives — single-family, condo, townhouse, patio home, mobile-home homesites, and
+  # multi-family. EXCLUDES commercial multi-family common areas, floodplain/buffer/right-of-way
+  # residual parcels, and non-dwelling land classes. Tune against real owner data as needed.
+  residential_codes:
+    - SINGLE FAMILY RESIDENTIAL
+    - SINGLE FAMILY RESIDENTIAL - ACREAGE
+    - SINGLE FAMILY RESIDENTIAL - GOLF
+    - SINGLE FAMILY RESIDENTIAL - RIVER
+    - SINGLE FAMILY RESIDENTIAL - WATER VIEW
+    - SINGLE FAMILY RESIDENTIAL - WATERFRONT
+    - SINGLE FAMILY RESIDENTIAL GATED COMMUNITY
+    - SINGLE FAMILY RESIDENTIAL MINI FARM/ESTATE
+    - RESIDENTIAL AFFORDABLE HOUSING
+    - RURAL HOMESITE
+    - USE VALUE HOMESITE
+    - CONDOMINIUM
+    - CONDOMINIUM HIGH RISE
+    - CONDOMINIUM WATER FRONTAGE
+    - CONDO AFFORDABLE HOUSING
+    - PATIO HOME
+    - PATIO HOME - WATERFRONT
+    - TOWN HOUSE  SFR
+    - TOWN HOUSE  GOLF COURSE FRONTAGE
+    - TOWN HOUSE  WATER ACCESS
+    - TOWN HOUSE  WATER FRONTAGE
+    - TOWNHOUSE AFFORDABLE HOUSING
+    - MOBILE HOME HS
+    - MOBILE HOME SUBDIVISION
+    - MULTI FAMILY
+    - MULTI FAMILY DUPLEX/TRIPLEX
+    - MULTI FAMILY GARDEN
+    - MULTI FAMILY HIGH RISE
+    - MULTI FAMILY TOWNHOUSE
+    - MULTI FAMILY WATER ACCESS
+    - MULTI FAMILTY AFFORDABLE HOUSING
+  # NOTE ON COMMON-AREA/COMMON codes: "... COMMON", "... COMMON AREA" parcels are HOA-owned
+  # shared land, not dwellings, and are deliberately EXCLUDED so they don't inflate an
+  # individual's residential-parcel count in multi_home.
+
+  # This ownership-values view carries the most-recent sale only (dte_dateofsale/amt_price).
+  # There is no separate sales sub-table on this service. Full sale HISTORY (for real hold-time)
+  # requires Register of Deeds (deeds, DEFERRED to v2). v1 frequent-mover is derived from this
+  # single most-recent sale date only — see analytics/frequent_movers.py.
+  sales_subtable:
+    present: false
+    service_url: null
+    fields: {}

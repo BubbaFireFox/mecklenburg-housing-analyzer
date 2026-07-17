@@ -1,0 +1,51 @@
+# POLARIS field map: real service field -> logical field used by the pipeline.
+#
+# The parcel layer is GEOMETRY-ONLY. Owner name, mailing/situs address, land-use,
+# sale date/price, sqft, and year-built are NOT on this layer. They come from a separate
+# Mecklenburg County CAMA source (see attribute_field_map.yaml) joined on PID.
+# Do NOT invent CAMA field names here.
+
+# --- CONFIRMED live, validated against the service 2026-07 ---
+# https://gis.charlottenc.gov/arcgis/rest/services/CountyData/Parcels/MapServer/0/query
+#   maxRecordCount: 3000   supportsPagination: true (resultOffset/resultRecordCount)   outSR: 4326
+parcels_geometry:
+  service_url: https://gis.charlottenc.gov/arcgis/rest/services/CountyData/Parcels/MapServer/0/query
+  join_key: parcel_id          # logical join key across POLARIS <-> CAMA <-> deeds
+
+  # real POLARIS field  ->  logical field
+  fields:
+    PID:               parcel_id          # tax parcel number — THE join key
+    NC_PIN:            nc_pin             # state parcel identifier (secondary key)
+    OBJECTID:          object_id          # ArcGIS internal id — pagination/dedup only, not a business key
+    MAP_BOOK:          map_book
+    MAP_PAGE:          map_page
+    MAP_BLOCK:         map_block
+    LOT_NUM:           lot_num
+    PARCEL_TYPE:       parcel_type
+    CONDO_TOWN_FLAG:   condo_town_flag    # condo/townhome indicator (affects "distinct residential parcel" counting)
+    Legal_From:        legal_from
+    # Shape/geometry is pulled separately via returnGeometry=true&outSR=4326, not listed as a field.
+
+  geometry:
+    logical: geom
+    srid: 4326
+    type: polygon        # parcel boundary polygons
+
+# --- SITUS-ZIP source (BUG #4: wired in) ---
+# https://gis.charlottenc.gov/arcgis/rest/services/CountyData/MasterAddress/MapServer/0
+# The CAMA ownership view carries NO situs (property) ZIP — its situs string ends "... NC" with no
+# ZIP — so trends, which group by property AREA, had zero buckets. This service carries `ZipCode`
+# plus a parcel id (TaxParcelID) that joins to PID; ingest builds a PID -> situs-ZIP map from it
+# (ingest/master_address_client.py) and stamps each CAMA row. TaxParcelID is the confirmed PID
+# join key, so it maps to the logical `parcel_id` the client joins on.
+master_address:
+  service_url: https://gis.charlottenc.gov/arcgis/rest/services/CountyData/MasterAddress/MapServer/0/query
+  join_key: parcel_id    # logical join key; TaxParcelID below carries the 8-char PID
+  fields:
+    TaxParcelID:  parcel_id          # CONFIRMED join to parcels.PID (8-char zero-padded)
+    GISParcelID:  gis_parcel_id
+    ParcelID:     parcel_id_alt
+    FullAddress:  situs_address
+    HouseNumber:  situs_house_number
+    StreetName:   situs_street_name
+    ZipCode:      situs_zip           # the SITUS (property) ZIP — the correct trend area key

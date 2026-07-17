@@ -1,0 +1,32 @@
+# Postgres + PostGIS for the Mecklenburg housing analyzer.
+#
+# This is the canonical, provider-agnostic way to stand up the DB. On a host with Docker
+# Compose v2 available, `docker compose up -d` is all you need.
+#
+# NOTE FOR THIS SPECIFIC MACHINE (2026-07-15): the Windows host has NO Docker Desktop and
+# NO Compose binary. Docker runs only inside the WSL2 distro "ITSC-3146", which ships the
+# plain `docker` CLI (no `compose` subcommand). So on THIS machine we launch the equivalent
+# container with `infra/db-up.sh` (a `docker run` that mirrors the service below) instead of
+# compose. The service definition here is kept as the portable source of truth and for any
+# host/CI that does have Compose.
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: meck-pg
+    environment:
+      POSTGRES_USER: meck
+      POSTGRES_PASSWORD: meck
+      POSTGRES_DB: mecklenburg_housing
+    ports:
+      - "5432:5432"
+    volumes:
+      - meck_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meck -d mecklenburg_housing"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  meck_pgdata:

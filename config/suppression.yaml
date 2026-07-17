@@ -1,0 +1,38 @@
+# Address-confidentiality / opt-out + takedown suppression list (legal review C2).
+#
+# Every entry here is REMOVED from all outputs — every API response, the map GeoJSON, every
+# table, and every trend aggregate — AND deleted from the derived tables at batch time. Removal
+# is not soft-hide: there is no reveal path around a suppression, and re-adding an entity requires
+# deleting its line here and re-running the pipeline.
+#
+# HOW TO ADD AN ENTRY (operational hook):
+#   Preferred — use the CLI so the pipeline is re-run in one step:
+#     meck-housing suppress --parcel-id 03120630 --reason "Ch.15C ACP participant"
+#     meck-housing suppress --fingerprint 3f2a9c8b1d4e5f60718293a4b5c6d7e8 --reason "opt-out"
+#   The CLI appends the entry (idempotently) and immediately re-runs resolve+analytics so the
+#   derived tables no longer contain the entity. You can also hand-edit this file, then run
+#   `meck-housing suppress-apply` to re-run the pipeline.
+#
+# Match by either or both of:
+#   fingerprint: the OPAQUE ownerId HASH shown as `ownerId` in API rows — EXACTLY 32 lowercase hex
+#                chars (a SHA-256 prefix). This is the ONLY accepted form. Do NOT paste a raw
+#                "NAME|ADDRESS|CITY|STATE|ZIP" string: that is PII, it would sit here in plaintext,
+#                and it would NEVER match (matching is on the opaque hash), so the person would
+#                silently stay live. Both the CLI and the loader REJECT a value containing '|' or
+#                that is not 32 hex chars — loudly, never silently.
+#   parcel_id:   the public parcel PID (also served on map features). An all-digit PID is
+#                left-zero-padded to the stored 8-char form, so '3120630' matches '03120630'.
+# `reason` is documentation only and is NEVER served. NCGS Ch. 15C (NC Address Confidentiality
+# Program) participants are a first-class reason to suppress.
+#
+# WHY THIS EXISTS: NC's Address Confidentiality Program (NCGS Ch. 15C) lets survivors of domestic
+# violence, sexual assault, stalking, and human trafficking keep their address out of public view.
+# Re-aggregating public records can re-expose exactly those people, so we honor opt-out/takedown
+# requests by hard removal.
+
+suppressed: []
+# Example entries (commented out — this list ships empty):
+#   - parcel_id: "03120630"
+#     reason: "Takedown request 2026-07-15 (Ch.15C ACP)"
+#   - fingerprint: "3f2a9c8b1d4e5f60718293a4b5c6d7e8"   # 32-hex ownerId hash from an API row
+#     reason: "Owner opt-out request 2026-07-15"

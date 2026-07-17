@@ -1,0 +1,7 @@
+# Local drop for the Register of Deeds bulk export (handoff §2b). LOCAL ONLY — gitignored.
+#
+# The bulk deed data is a PAID request under N.C.G.S. §161-10, arranged through the
+# Mecklenburg County Register of Deeds office. Do NOT scrape meckrod.manatron.com to
+# evade the fee or its terms of use. Drop the export file(s) here; deeds_ingest.py reads
+# every file in this directory. Files contain PII (grantor/grantee names) and are never
+# committed — see .gitignore.

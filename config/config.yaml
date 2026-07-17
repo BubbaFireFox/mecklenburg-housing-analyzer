@@ -1,0 +1,240 @@
+# Analyzer configuration. Safe to commit (no secrets — DB creds live in .env).
+#
+# Handoff §4 is explicit: the thresholds below are DOCUMENTED CONSTRAINTS, not magic
+# numbers scattered through the code. Every analytic constant that a reviewer might
+# question lives here, with a comment tying it back to the spec. Change them here, once.
+
+multi_home:
+  # Multi-property owner tiers (handoff §1, §4b). A fingerprint owning N distinct
+  # RESIDENTIAL parcels lands in exactly one tier. Tier 1 (single home) is unflagged.
+  # Tiers are [min, max] inclusive; the final tier is open-ended (max: null).
+  tiers:
+    - { label: "2",   min: 2, max: 2 }
+    - { label: "3-5", min: 3, max: 5 }
+    - { label: "6+",  min: 6, max: null }
+  # Only residential parcels count toward tiers. Resolved from land-use codes — the
+  # real residential code list is a §8 open item, filled into field_map.yaml once the
+  # CAMA schema is confirmed. Referenced here so the analytics job reads one source.
+  residential_only: true
+
+frequent_mover:
+  # --- v2 (deeds-based) thresholds — kept for when Register of Deeds history is wired in. ---
+  # A fingerprint is flagged as a "consistent mover" (handoff §4c) when BOTH hold:
+  #   1. median hold time across their properties < median_hold_years, AND
+  #   2. they have >= min_transactions transactions (so the median is meaningful —
+  #      a single move is not a pattern).
+  median_hold_years: 5     # X in the spec. Default 5. CONFIGURABLE per handoff §4c.
+  min_transactions: 3      # >= 3 required (handoff §4c). Below this, not flagged.
+  # Hold time for a currently-held property = (as_of_date - purchase_date). Sold
+  # properties use (sale_date - purchase_date). Sourced from Register of Deeds history.
+  #
+  # --- v1 (CAMA last-sale-date only) ---
+  # DEEDS ARE DEFERRED for v1 (Kirk-confirmed). Real hold-time needs the grantor/grantee
+  # chain, which we don't have yet. v1 instead derives "RECENT SINGLE-SALE MOVERS" from the
+  # single most-recent sale per parcel in the CAMA source: a parcel whose last sale is within
+  # `recent_sale_years` is a recent move. This is NOT hold-time and NOT a frequency measure —
+  # the output labels itself as such. It is a v1 proxy, replaced by the deeds pipeline in v2.
+  recent_sale_years: 3     # a parcel sold within this many years counts as a "recent move".
+
+entity_filter:
+  # Owner-string classification (handoff §3). Default views show INDIVIDUAL only, but
+  # ENTITY rows stay queryable so the filter is auditable and reversible. Keyword hit
+  # (case-insensitive, whole-token) => ENTITY. This list is intentionally broad; tune
+  # against real owner strings after the first POLARIS pull.
+  # BUG #5: this list was missing common company/government tokens (COMPANY, COUNTY, CITY,
+  # AUTHORITY, ...) and relied on phrase-only matches ("COUNTY OF") that surname-first reordering
+  # ("COUNTY MECKLENBURG", "MECKLENBURG COUNTY") defeated. It is now audited against the real
+  # 162-value owner/use data and is deliberately BROAD — a false-positive ENTITY is far safer than
+  # leaking a government or company into the "individuals" (highest-ethical-weight) views.
+  entity_keywords:
+    # --- corporate / business forms ---
+    # R2 (critic): bare 1-2 char tokens that whole-token-match were REMOVED because they
+    # over-match real individuals — the conservative-ENTITY direction is safe, but not at the cost
+    # of misclassifying people. Dropped: CO (common surname "CO SUSAN"), TR, PA (surname / state
+    # abbrev "PA VICTOR"), DOT (surname), V (a lone name suffix, e.g. "SMITH JOHN V"). Their entity
+    # coverage is preserved by the SPELLED-OUT forms (COMPANY/COMPANIES, TRUST/TRUSTEE, NCDOT) and
+    # by phrase tokens, none of which collide with a person's name. LP/LLP are kept: as a leading/
+    # standalone owner token they signal a limited partnership and are not realistic surnames.
+    - LLC
+    - LLP
+    - INC
+    - CORP
+    - CORPORATION
+    - COMPANY            # BUG #5: "COMPANY MANUFACTURING POWER PRODUCTS" leaked without this
+    - COMPANIES
+    - LP
+    - PLLC
+    - TRUST
+    - TRUSTEE
+    - TRUSTEES
+    - HOA
+    - ASSOCIATION
+    - ASSOC
+    - ASSN
+    - INCORPORATED
+    - LTD
+    - LIMITED
+    # --- banks / finance / real estate business ---
+    - BANK
+    - HOLDINGS
+    - PROPERTIES
+    - PROPERTY
+    - INVESTMENTS
+    - INVESTMENT
+    - PARTNERS
+    - PARTNERSHIP
+    - VENTURES
+    - GROUP
+    - FUND
+    - CAPITAL
+    - REALTY
+    - REAL ESTATE
+    - DEVELOPMENT
+    - DEVELOPERS
+    - MANAGEMENT
+    - ENTERPRISES
+    - RENTALS
+    # --- government / public bodies (BUG #5: single-word + both phrase orders) ---
+    - CITY
+    - "CITY OF"
+    - COUNTY
+    - "COUNTY OF"
+    - "MECKLENBURG COUNTY"   # explicit both-orders coverage for the exact leaked string
+    - STATE
+    - "STATE OF"
+    - TOWN
+    - "TOWN OF"
+    - AUTHORITY
+    - DEPT
+    - DEPARTMENT
+    - COMMISSION
+    - BOARD
+    - DISTRICT
+    - MUNICIPAL
+    - HOUSING AUTHORITY
+    - "UNITED STATES"
+    - USA
+    - FEDERAL
+    - NCDOT               # R2: bare "DOT" dropped (surname); NCDOT is unambiguous
+    # --- institutions / non-profits / religious ---
+    - CHURCH
+    - MINISTRIES
+    - MINISTRY
+    - SCHOOL
+    - SCHOOLS
+    - UNIVERSITY
+    - COLLEGE
+    - FOUNDATION
+    - HOSPITAL
+    - MEDICAL
+    - CEMETERY
+    - LODGE
+    - CLUB
+    - SOCIETY
+    - "ESTATE OF"        # decedent estates are not living individuals
+
+identity:
+  # Owner identity resolution (handoff §3). v1 ships steps 1 (normalize) + 2
+  # (fingerprint). Step 3 (fuzzy) is an EXTENSION, off by default.
+  suffixes: [JR, SR, II, III, IV, V]   # normalized/stripped so "SMITH JOHN JR" == "SMITH JOHN"
+  # Fingerprint = normalized name + normalized mailing address. Same fingerprint across
+  # parcels => same owner (high precision). See normalize.py.
+  fuzzy_match:
+    enabled: false                     # EXTENSION — trades precision for recall. Needs review.
+    token_set_ratio_threshold: 90      # 0-100. Only used when enabled: true.
+    require_same_mailing_address: true # only fuzzy-merge names that already share an address
+
+trends:
+  # Purchasing-trend aggregation (handoff §4a). Grouping grain + windowing.
+  group_by: zip           # "zip" for v1. "neighborhood" is a §8 open item (needs a boundary source).
+  period: month           # bucket sales by calendar month ("month" | "quarter")
+  min_sales_per_bucket: 5 # suppress price/sqft medians computed from fewer than N sales (noise + privacy)
+  # Guard divide-by-zero on missing sqft — rows with null/zero sqft are excluded from
+  # price/sqft, not counted as zero (handoff §4a).
+
+turnover:
+  # Aggregate turnover forecast (mission-aligned prediction — analytics/turnover.py). This predicts
+  # a per-ZIP SHARE of homes likely to change hands, NEVER when a specific person/family will move
+  # (that is barred by C3 no-reverse-search + the acceptable-use disclaimer, and unsupportable by v1
+  # data). It is a NAIVE BASE-RATE forecast, not ML: a blend of the recent observed turnover rate and
+  # a longer-run average. v2's deed hold-time (survival) distribution replaces the base rate.
+  recent_window_years: 1       # trailing window for the "observed" turnover rate
+  lookback_years: 5            # window for the smoothed long-run base rate
+  projection_horizon_months: 12 # forecast horizon (share of homes expected to sell in the next year)
+  smoothing_weight: 0.5        # blend: projected = w*observed + (1-w)*baseline. 0=all long-run, 1=all recent
+  min_parcels_per_area: 25     # small-cell suppression: no rate for a ZIP with fewer parcels than this
+  tenure_edges: [1, 3, 5, 10]  # band boundaries (yrs) for the aggregate years-since-last-sale histogram
+
+deeds:
+  # Register of Deeds conveyance filter (handoff §2b, §4c). Only ownership-transferring
+  # document types count toward hold-time; everything else pollutes the median. The real
+  # doc_type code values come from the bulk export sample — filled into deeds_field_map.yaml.
+  conveyance_doc_types: []  # TODO: populate from sample export (e.g. WARRANTY DEED, etc.)
+  exclude_doc_types:        # documented non-conveyances to drop even if the above is broadened
+    - DEED OF TRUST
+    - MORTGAGE
+    - SATISFACTION
+    - POWER OF ATTORNEY
+    - PLAT
+    - ASSIGNMENT
+  # Online deed index coverage starts March 1990 (handoff §2b). Reconstruction can't see
+  # transfers older than this; document that limit in outputs.
+  index_start: "1990-03-01"
+
+pii:
+  # PII posture (handoff §6). Ingest full names (public record); mask by default in the
+  # API/UI. These flags are enforced server-side so a UI bug can't leak unmasked bulk data.
+  mask_owner_names_by_default: true
+  allow_reveal_toggle: true          # per-row reveal is allowed; bulk unmasked export is not
+  disallow_unauthenticated_bulk: true # no unauth route returns the full owner list (§6)
+
+ingest:
+  # POLARIS pull. Field names are CONFIRMED for geometry (field_map.yaml); CAMA is pluggable.
+  polaris_page_size: 3000            # = service maxRecordCount. Must paginate (resultOffset).
+  out_sr: 4326                       # WGS84 lon/lat for the web map
+
+rate_limit:
+  # API rate limiting (legal review H1). These are PRIVACY guards against enumeration, NOT
+  # engagement levers. Values are "N/period" (slowapi syntax). Tune here; no redeploy needed.
+  enabled: true
+  default: 120/minute   # backstop applied to every route
+  reveal: 10/minute     # single-row reveal — strictest, it's the only PII path
+  listing: 60/minute    # /api/owners/multi, /api/owners/movers, /api/trends, /api/parcels/geo
+  # B3: the limiter store is IN-MEMORY and PER-PROCESS. It only enforces these limits if serving
+  # runs as a SINGLE process. Multiple workers/replicas each keep their own buckets, so the
+  # effective limit is (limit x worker_count) and every restart resets it. Keep this true to get a
+  # loud startup warning if the app is launched with >1 worker (via MECK_WEB_CONCURRENCY). To scale
+  # out, swap in a shared (Redis) store behind the RateLimiter interface. See README / ARCHITECTURE.
+  single_process_only: true
+  # B2: trusted-proxy handling for deriving the REAL client IP behind a proxy/CDN. Without this, a
+  # public deploy behind a proxy sees only the proxy IP — collapsing the limiter to one global
+  # bucket and making the reveal audit ("who unmasked names") useless. The forwarded header is
+  # trusted ONLY when the direct peer is in trusted_cidrs; otherwise it is ignored (an attacker
+  # cannot spoof a fresh IP per request). Leave enabled:false unless a known proxy sits in front.
+  trusted_proxy:
+    enabled: false                 # default: ignore forwarded headers, use the direct peer IP
+    trusted_cidrs: []              # e.g. ["10.0.0.0/8", "173.245.48.0/20"] — the proxy/CDN egress
+    header: x-forwarded-for        # "x-forwarded-for" (leftmost = client) | "x-real-ip"
+
+suppression:
+  # Address-confidentiality / opt-out + takedown suppression (legal review C2). Points at a YAML
+  # list of owner ownerId hashes and/or parcel PIDs. At the SERVING boundary a match is removed from
+  # every PER-OWNER output (owner lists — SQL-filtered across all pages; the map — by PID and by the
+  # owner's parcels; and the single-row reveal). Coarse aggregates (tier histogram, ZIP trend
+  # buckets) carry no per-owner identity and are kept clean by BATCH-TIME deletion, not a serving
+  # re-filter (R3). Removal, not soft-hide. See README "Takedown / opt-out" and `meck-housing suppress`.
+  enabled: true
+  path: suppression.yaml   # resolved relative to the config dir
+  reload_seconds: 30       # B4: reload the serving-side list from disk on this TTL (negative = load-once)
+
+cors:
+  # Cross-origin policy for the browser frontend (BUG #7). The Next.js dashboard (:3000) and the
+  # FastAPI backend (:8000) are different origins, so the browser needs an explicit allow-list.
+  # No wildcard — set the real prod origin(s) here at deploy time. The API is anonymous/aggregate,
+  # so no credentials are sent.
+  enabled: true
+  allow_origins:
+    - http://localhost:3000   # Next.js dev server
+  allow_methods: [GET, POST]  # GET for reads, POST for the single-row reveal
+  allow_headers: ["*"]
+  allow_credentials: false

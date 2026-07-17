@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtualenvs
+.venv/
+venv/
+
+# Secrets / DB creds — never commit
+.env
+.env.*
+!.env.example
+
+# Deed bulk export drop. Contains PII (grantor/grantee names). Files are LOCAL ONLY —
+# acquired via the paid §161-10 request, never committed. Keep the directory tracked.
+deeds_raw/*
+!deeds_raw/.gitkeep
+
+# Local data / ingest artifacts
+data/
+staging/
+exports/
+*.geojson
+*.parquet
+
+# Editor
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Run/build logs (noise; may embed local paths) — never commit
+*.log
