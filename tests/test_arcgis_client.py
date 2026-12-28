@@ -132,3 +132,44 @@ def test_live_polaris_first_page() -> None:
     first = next(iter(client.iter_parcels()))
     assert first.parcel_id
     assert first.geom_wkt.startswith(("POLYGON", "MULTIPOLYGON"))
+
+
+# --- ring orientation: ArcGIS outer rings are clockwise, holes counter-clockwise ---------------
+
+
+def _square(x: float, y: float, size: float, *, clockwise: bool) -> list[list[float]]:
+    ring = [[x, y], [x, y + size], [x + size, y + size], [x + size, y], [x, y]]
+    return ring if clockwise else ring[::-1]
+
+
+@pytest.mark.parametrize("hole_at", [1, 4])  # off-center, then centered (used to be invalid)
+def test_hole_is_cut_out_of_parcel(hole_at: float) -> None:
+    from shapely import wkt
+
+    rings = [_square(0, 0, 10, clockwise=True), _square(hole_at, hole_at, 2, clockwise=False)]
+    geom = wkt.loads(arcgis_rings_to_wkt({"rings": rings}))
+    assert geom.is_valid
+    assert geom.area == 96  # 10x10 parcel minus a 2x2 hole
+
+
+def test_two_part_parcel_keeps_both_parts() -> None:
+    from shapely import wkt
+
+    rings = [_square(0, 0, 2, clockwise=True), _square(5, 5, 2, clockwise=True)]
+    geom = wkt.loads(arcgis_rings_to_wkt({"rings": rings}))
+    assert geom.geom_type == "MultiPolygon"
+    assert geom.area == 8
+
+
+def test_island_inside_hole_keeps_its_own_hole() -> None:
+    from shapely import wkt
+
+    rings = [
+        _square(0, 0, 20, clockwise=True),
+        _square(2, 2, 16, clockwise=False),
+        _square(5, 5, 10, clockwise=True),
+        _square(8, 8, 2, clockwise=False),
+    ]
+    geom = wkt.loads(arcgis_rings_to_wkt({"rings": rings}))
+    assert geom.is_valid
+    assert geom.area == (400 - 256) + (100 - 4)

@@ -1,6 +1,7 @@
 """Load pipeline outputs into Postgres + PostGIS (handoff §5).
 
-Staging loads REPLACE (truncate + insert) — the latest pull is the source of truth. Derived
+Staging loads REPLACE (truncate + insert) — the latest pull is the source of truth. The one
+exception is load_cama_delta, which replaces only the parcels in a partial pull. Derived
 tables are rewritten by the analytics batch after each ingest. Nothing here runs per-request.
 
 PostGIS: enable the extension once per database (db.schema.enable_postgis / create_all).
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 
-from sqlalchemy import text
+from sqlalchemy import delete, text
 from sqlalchemy.orm import Session
 
 from mecklenburg_housing.db.models import StagingCama, StagingDeed
@@ -73,6 +74,35 @@ def load_parcels(session: Session, parcels: Iterable[ParcelGeometry]) -> int:
     return written
 
 
+def _cama_objects(batch: list[CamaRow]) -> list[StagingCama]:
+    """Map CamaRows to ORM objects. Skips rows with no PID, which cannot join to geometry."""
+    return [
+        StagingCama(
+            parcel_id=r.parcel_id,
+            owner_name=r.owner_name,
+            owner2_last=r.owner2_last,
+            owner2_first=r.owner2_first,
+            owner_mail_street=r.owner_mail_street,
+            owner_mail_street2=r.owner_mail_street2,
+            owner_mail_city=r.owner_mail_city,
+            owner_mail_state=r.owner_mail_state,
+            owner_mail_zip=r.owner_mail_zip,
+            situs_address=r.situs_address,
+            situs_zip=r.situs_zip,
+            land_use_code=r.land_use_code,
+            sale_date=r.sale_date,
+            sale_price=r.sale_price,
+            deed_book=r.deed_book,
+            deed_page=r.deed_page,
+            assessed_value=r.assessed_value,
+            heated_sqft=r.heated_sqft,
+            year_built=r.year_built,
+        )
+        for r in batch
+        if r.parcel_id  # skip rows with no PID — they can't join to geometry
+    ]
+
+
 def load_cama(session: Session, rows: Iterable[CamaRow]) -> int:
     """Replace staging_cama with the latest CAMA attribute pull. Returns rows ACTUALLY inserted.
 
@@ -90,31 +120,31 @@ def load_cama(session: Session, rows: Iterable[CamaRow]) -> int:
     session.execute(text("TRUNCATE TABLE staging_cama"))
     written = 0
     for batch in _chunked(rows):
-        objects = [
-            StagingCama(
-                parcel_id=r.parcel_id,
-                owner_name=r.owner_name,
-                owner2_last=r.owner2_last,
-                owner2_first=r.owner2_first,
-                owner_mail_street=r.owner_mail_street,
-                owner_mail_street2=r.owner_mail_street2,
-                owner_mail_city=r.owner_mail_city,
-                owner_mail_state=r.owner_mail_state,
-                owner_mail_zip=r.owner_mail_zip,
-                situs_address=r.situs_address,
-                situs_zip=r.situs_zip,
-                land_use_code=r.land_use_code,
-                sale_date=r.sale_date,
-                sale_price=r.sale_price,
-                deed_book=r.deed_book,
-                deed_page=r.deed_page,
-                assessed_value=r.assessed_value,
-                heated_sqft=r.heated_sqft,
-                year_built=r.year_built,
-            )
-            for r in batch
-            if r.parcel_id  # skip rows with no PID — they can't join to geometry
-        ]
+        objects = _cama_objects(batch)
+        session.bulk_save_objects(objects)
+        written += len(objects)
+    session.commit()
+    return written
+
+
+def load_cama_delta(session: Session, rows: Iterable[CamaRow]) -> int:
+    """Merge a partial CAMA pull into staging_cama. Returns rows inserted.
+
+    Unlike load_cama this never truncates: it replaces rows only for the PIDs present in `rows`
+    and leaves every other parcel alone. `rows` must hold EVERY unit of each PID it mentions
+    (CamaClient.iter_delta guarantees this), because staging_cama has no per-unit key to match on.
+
+    A PID's rows can span two batches, so each PID is deleted only the first time it appears.
+    Everything commits together: if the pull fails midway, the previous data stays intact.
+    """
+    replaced: set[str] = set()
+    written = 0
+    for batch in _chunked(rows):
+        objects = _cama_objects(batch)
+        new_pids = {o.parcel_id for o in objects} - replaced
+        if new_pids:
+            session.execute(delete(StagingCama).where(StagingCama.parcel_id.in_(new_pids)))
+            replaced |= new_pids
         session.bulk_save_objects(objects)
         written += len(objects)
     session.commit()

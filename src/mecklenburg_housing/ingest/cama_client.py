@@ -38,6 +38,9 @@ _DEFAULT_UA = (
     "contact: takedown@example.org)"
 )
 
+# PIDs per `IN (...)` query in iter_delta. Small enough to keep the GET URL under ~2 KB.
+_DELTA_PID_CHUNK = 75
+
 
 class CamaClient:
     """Reads the CAMA attribute source and yields typed ``CamaRow`` records keyed by PID.
@@ -75,18 +78,31 @@ class CamaClient:
         yield from self._iter_arcgis(where="1=1")
 
     def iter_delta(self, since: date) -> Iterator[CamaRow]:
-        """OPTIONAL best-effort nightly delta: rows whose sale_date >= `since`.
+        """OPTIONAL best-effort delta: ALL rows for every parcel with a sale on/after `since`.
 
-        Uses the same feature service filtered on the sale-date field. This is a convenience
-        for incremental refresh, NOT a replacement for the bulk pull. If the service errors or
-        rate-limits, the caller should fall back to a full bulk pull and log the miss.
+        Two steps, because condos share one PID across many owner rows: find the PIDs with a recent
+        sale, then re-pull every row for those PIDs. Yielding only the recently sold units would
+        make the loader (which replaces rows per PID) drop their neighbors.
+
+        This is a convenience for incremental refresh, NOT a replacement for the bulk pull: owner
+        or value changes without a new sale date are not picked up.
         """
         sale_field = _real_field_for(self._fields, "sale_date")
         if not sale_field:
             raise ValueError("No sale_date field mapped; cannot build a delta query.")
-        epoch_ms = int(datetime(since.year, since.month, since.day, tzinfo=UTC).timestamp() * 1000)
-        where = f"{sale_field} >= {epoch_ms}"
-        yield from self._iter_arcgis(where=where)
+        pid_field = _real_field_for(self._fields, "parcel_id")
+        if not pid_field:
+            raise ValueError("No parcel_id field mapped; cannot build a delta query.")
+        # The service rejects a raw epoch number here (HTTP 200 + error 400); it needs a DATE literal.
+        where = f"{sale_field} >= DATE '{since.isoformat()}'"
+        pids = sorted({r.parcel_id for r in self._iter_arcgis(where=where) if r.parcel_id})
+        log.info("cama.delta_parcels", since=since.isoformat(), parcels=len(pids))
+        for start in range(0, len(pids), _DELTA_PID_CHUNK):
+            if start and self._delay > 0:
+                time.sleep(self._delay)
+            chunk = pids[start : start + _DELTA_PID_CHUNK]
+            quoted = ",".join("'" + pid.replace("'", "''") + "'" for pid in chunk)
+            yield from self._iter_arcgis(where=f"{pid_field} IN ({quoted})")
 
     # --- internals ----------------------------------------------------------------------
 

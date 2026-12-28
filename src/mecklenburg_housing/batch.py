@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from mecklenburg_housing.analytics.frequent_movers import compute_recent_movers
 from mecklenburg_housing.analytics.multi_home import compute_multi_home
 from mecklenburg_housing.analytics.trends import (
+    one_row_per_sale,
     price_per_sqft_by_area,
     sales_volume_velocity,
 )
@@ -252,7 +253,8 @@ def compute_analytics(
     counts["recent_mover_flag"] = len(movers)
 
     # --- trends (handoff §4a): residential sales by situs ZIP ---
-    sales = resi_indiv[["situs_zip", "sale_date", "sale_price"]].copy()
+    # One row per sale, not per owner, so co-owned homes are not counted twice.
+    sales = one_row_per_sale(resi_indiv)[["situs_zip", "sale_date", "sale_price"]].copy()
     sales = sales.rename(columns={"situs_zip": "area"})
     sales["heated_sqft"] = None  # not in v1 source; ppsf will be empty (documented gap)
     ppsf = price_per_sqft_by_area(sales, cfg.trends)

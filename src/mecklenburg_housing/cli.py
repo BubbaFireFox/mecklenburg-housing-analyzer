@@ -93,7 +93,7 @@ def pull_cama(
     service is configured in field_map.yaml. If it isn't available, rows keep situs_zip=None and
     trends skip them (documented) — we never silently substitute the owner's mailing ZIP.
     """
-    from mecklenburg_housing.db.load_postgres import load_cama
+    from mecklenburg_housing.db.load_postgres import load_cama, load_cama_delta
     from mecklenburg_housing.ingest.cama_client import CamaClient
     from mecklenburg_housing.ingest.master_address_client import (
         MasterAddressClient,
@@ -119,7 +119,8 @@ def pull_cama(
 
     _, sessions = _engine_and_sessions()
     with sessions() as session:
-        n = load_cama(session, rows)
+        # A delta holds only recently sold parcels, so it must merge; load_cama would truncate first.
+        n = load_cama_delta(session, rows) if since else load_cama(session, rows)
     log.info("pull_cama.done", rows=n, mode="delta" if since else "bulk")
 
 

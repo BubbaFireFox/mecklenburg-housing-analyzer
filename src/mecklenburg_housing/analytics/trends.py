@@ -32,6 +32,18 @@ def _period_bucket(sale_date: pd.Series, period: str) -> pd.Series:
     return dt.dt.strftime("%Y-%m")
 
 
+def one_row_per_sale(owner_sales: pd.DataFrame) -> pd.DataFrame:
+    """Collapse per-OWNER rows to one row per SALE.
+
+    owner_parcel holds one row per owner, so a home bought by "SMITH JOHN & JANE" appears twice and
+    would count as two sales (and could lift a one-sale bucket past the small-cell floor).
+
+    The key is (parcel_id, sale_date, sale_price), not parcel_id alone: condo units share a PID but
+    sell separately. Limit: two units of one PID sold the same day at the same price count once.
+    """
+    return owner_sales.drop_duplicates(subset=["parcel_id", "sale_date", "sale_price"])
+
+
 def price_per_sqft_by_area(sales: pd.DataFrame, cfg: TrendsConfig) -> pd.DataFrame:
     """Median price/sqft per (area x period). Excludes null/zero sqft rows (handoff §4a).
 

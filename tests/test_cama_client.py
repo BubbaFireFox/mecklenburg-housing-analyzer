@@ -83,3 +83,27 @@ def test_arcgis_error_body_raises() -> None:
         assert "ArcGIS error" in str(exc)
     else:  # pragma: no cover
         raise AssertionError("expected HTTPError on ArcGIS error body")
+
+
+def test_delta_repulls_every_unit_of_a_recently_sold_parcel() -> None:
+    # One condo PID, two units. Only unit A sold recently, but both rows must come back.
+    unit_a = {"attributes": {"pid": "07321C99", "full_owner_name": "UNIT A"}}
+    unit_b = {"attributes": {"pid": "07321C99", "full_owner_name": "UNIT B"}}
+    wheres: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        where = request.url.params["where"]
+        wheres.append(where)
+        features = [unit_a] if "dte_dateofsale" in where else [unit_a, unit_b]
+        return httpx.Response(200, json={"features": features})
+
+    client = CamaClient(
+        _CFG,
+        request_delay_seconds=0,
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    rows = list(client.iter_delta(date(2026, 6, 1)))
+
+    assert [r.owner_name for r in rows] == ["UNIT A", "UNIT B"]
+    # DATE literal: the live service answers a raw epoch number with an error.
+    assert wheres == ["dte_dateofsale >= DATE '2026-06-01'", "pid IN ('07321C99')"]

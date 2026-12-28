@@ -126,3 +126,41 @@ def test_recent_mover_drops_future_dated_negative_row(config: AppConfig) -> None
     assert "fpBad" not in fps  # the negative-years row is gone
     assert "fpGood" in fps
     assert all(r.years_since_sale >= 0 for r in results)  # no negatives survive
+
+
+# --- one row per sale, not per owner ---------------------------------------------------------
+
+
+def test_co_owned_sales_count_once(config: AppConfig) -> None:
+    from mecklenburg_housing.analytics.trends import one_row_per_sale
+
+    # Five homes, each bought by a couple -> ten owner rows, five sales.
+    df = pd.DataFrame(
+        [
+            {
+                "fingerprint": f"{who}{i}",
+                "parcel_id": f"p{i}",
+                "area": "28202",
+                "sale_date": date(2026, 1, 5),
+                "sale_price": None,
+            }
+            for i in range(5)
+            for who in ("john", "jane")
+        ]
+    )
+    out = sales_volume_velocity(one_row_per_sale(df), config.trends)
+    volume = out[out["metric"] == "sales_volume"].iloc[0]
+    assert volume["value"] == 5
+
+
+def test_condo_units_sharing_a_pid_stay_separate_sales() -> None:
+    from mecklenburg_housing.analytics.trends import one_row_per_sale
+
+    df = pd.DataFrame(
+        {
+            "parcel_id": ["07321C99"] * 3,
+            "sale_date": [date(2026, 1, 5), date(2026, 1, 5), date(2026, 2, 9)],
+            "sale_price": [250000.0, 310000.0, 250000.0],
+        }
+    )
+    assert len(one_row_per_sale(df)) == 3

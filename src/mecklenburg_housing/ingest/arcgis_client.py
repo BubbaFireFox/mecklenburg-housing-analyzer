@@ -180,21 +180,35 @@ def arcgis_rings_to_wkt(geometry: dict[str, Any] | None) -> str:
     if not shells:
         return ""
 
-    polygons: list[Polygon] = []
-    for shell in shells:
-        shell_poly = Polygon(shell)
-        assigned = [h for h in holes if Polygon(h).representative_point().within(shell_poly)]
-        polygons.append(Polygon(shell, assigned))
+    # Give each hole to the SMALLEST shell containing it, so an island inside a hole keeps its own
+    # holes instead of the outer shell claiming them too (which would be an invalid polygon).
+    shell_polys = [Polygon(s) for s in shells]
+    shell_holes: list[list[list[tuple[float, float]]]] = [[] for _ in shells]
+    for hole in holes:
+        hole_poly = Polygon(hole)
+        point = hole_poly.representative_point()
+        # The area check skips an island that happens to cover this hole's sample point.
+        containing = [
+            i
+            for i, sp in enumerate(shell_polys)
+            if sp.area > hole_poly.area and point.within(sp)
+        ]
+        if containing:
+            owner = min(containing, key=lambda i: shell_polys[i].area)
+            shell_holes[owner].append(hole)
+    polygons = [
+        Polygon(shell, assigned) for shell, assigned in zip(shells, shell_holes, strict=True)
+    ]
 
     geom = polygons[0] if len(polygons) == 1 else unary_union(MultiPolygon(polygons))
     return str(geom.wkt)
 
 
 def _signed_area(coords: list[tuple[float, float]]) -> float:
-    """Shoelace signed area. Negative = clockwise (ArcGIS outer ring)."""
+    """Twice the shoelace signed area. Negative = clockwise (ArcGIS outer ring)."""
     from itertools import pairwise
 
     area = 0.0
     for (x1, y1), (x2, y2) in pairwise(coords):
-        area += (x2 - x1) * (y2 + y1)
+        area += (x1 - x2) * (y2 + y1)
     return area

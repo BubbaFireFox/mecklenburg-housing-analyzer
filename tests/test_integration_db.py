@@ -99,3 +99,61 @@ def test_full_batch_pipeline_and_api(config) -> None:  # type: ignore[no-untyped
 
     movers = client.get("/api/owners/movers").json()
     assert "v1 proxy" in movers["method_note"]
+
+
+@_SKIP
+def test_delta_load_merges_instead_of_wiping(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from dataclasses import replace
+
+    from sqlalchemy import text
+
+    from mecklenburg_housing.db import load_postgres
+    from mecklenburg_housing.db.engine import make_engine, make_session_factory
+    from mecklenburg_housing.db.schema import create_all, enable_postgis
+
+    engine = make_engine(_DB_URL)
+    enable_postgis(engine)
+    create_all(engine)
+    base = _cama_rows()
+    condo = [replace(base[1], parcel_id="c1", owner_name=n) for n in ("UNIT A", "UNIT B")]
+    changed = [replace(condo[0], owner_name="NEW BUYER"), condo[1]]
+    # Batch size 1 forces the condo's two rows into separate batches.
+    monkeypatch.setattr(load_postgres, "_chunked", lambda rows: ([r] for r in rows))
+
+    with make_session_factory(engine)() as s:
+        load_postgres.load_cama(s, base + condo)
+        assert load_postgres.load_cama_delta(s, changed) == 2
+        owners = s.execute(
+            text("SELECT owner_name FROM staging_cama WHERE parcel_id = 'c1' ORDER BY 1")
+        ).scalars()
+        assert list(owners) == ["NEW BUYER", "UNIT B"]
+        # Every parcel that was not in the delta is still there.
+        assert s.execute(text("SELECT count(*) FROM staging_cama")).scalar() == len(base) + 2
+
+
+@_SKIP
+def test_batch_counts_co_owned_sales_once(config) -> None:  # type: ignore[no-untyped-def]
+    from dataclasses import replace
+
+    from sqlalchemy import text
+
+    from mecklenburg_housing.batch import compute_analytics, resolve_owners
+    from mecklenburg_housing.db.engine import make_engine, make_session_factory
+    from mecklenburg_housing.db.load_postgres import load_cama
+    from mecklenburg_housing.db.schema import create_all, enable_postgis
+
+    engine = make_engine(_DB_URL)
+    enable_postgis(engine)
+    create_all(engine)
+    home = replace(_cama_rows()[0], situs_zip="28202")
+    couples = [
+        replace(home, parcel_id=f"h{i}", owner_name=f"FAMILY{i} JOHN & JANE") for i in range(5)
+    ]
+    with make_session_factory(engine)() as s:
+        load_cama(s, couples)
+        resolve_owners(s, config)
+        compute_analytics(s, config, RESIDENTIAL, as_of=date(2026, 7, 15))
+        volume = s.execute(
+            text("SELECT value FROM trend_bucket WHERE metric = 'sales_volume'")
+        ).scalar()
+    assert volume == 5
